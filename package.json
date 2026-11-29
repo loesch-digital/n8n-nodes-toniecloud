@@ -1,0 +1,48 @@
+{
+  "name": "n8n-nodes-toniecloud",
+  "version": "0.1.0",
+  "description": "Independent n8n community node for Toniecloud and Creative Tonies.",
+  "license": "MIT",
+  "keywords": [
+    "n8n-community-node-package"
+  ],
+  "author": {
+    "name": "Frank Loebbecke-Schuster",
+    "email": "frank.loebbeckeschuster@gmail.com"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "release": "release-it",
+    "prepublishOnly": "n8n-node prerelease",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/*.test.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/ToniecloudApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Toniecloud/Toniecloud.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "0.58.8",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "prettier": "3.10.1",
+    "release-it": "21.1.3",
+    "typescript": "6.0.3"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "homepage": "https://www.npmjs.com/package/n8n-nodes-toniecloud"
+}
