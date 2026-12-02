@@ -2,6 +2,7 @@ import {
   NodeConnectionTypes,
   NodeApiError,
   NodeOperationError,
+  jsonParse,
   type IDataObject,
   type ICredentialDataDecryptedObject,
   type ICredentialTestFunctions,
@@ -29,16 +30,23 @@ function asSearchResult(
   filter?: string,
 ): INodeListSearchResult {
   const search = filter?.toLowerCase() ?? "";
-  const results = entries.map(({ id, title, name }) => ({
-    name: name || title || id,
-    value: id,
-  }));
   return {
-    results: results.filter(
-      (entry) =>
-        entry.name.toLowerCase().includes(search) ||
-        entry.value.toLowerCase().includes(search),
-    ),
+    results: entries.flatMap(({ id, title, name, imageUrl }) => {
+      const label = name || title || id;
+      if (
+        !label.toLowerCase().includes(search) &&
+        !id.toLowerCase().includes(search)
+      )
+        return [];
+
+      const result = { name: label, value: id };
+      if (typeof imageUrl === "string" && URL.canParse(imageUrl)) {
+        const url = new URL(imageUrl);
+        if (url.protocol === "https:" && !url.username && !url.password)
+          return [{ ...result, url: url.href }];
+      }
+      return [result];
+    }),
   };
 }
 
@@ -78,7 +86,7 @@ export class Toniecloud implements INodeType {
   description: INodeTypeDescription = {
     displayName: "Toniecloud",
     name: "toniecloud",
-    icon: { light: "file:placeholder.svg", dark: "file:placeholder.svg" },
+    icon: { light: "file:toniecloud.svg", dark: "file:toniecloud.svg" },
     usableAsTool: undefined,
     group: ["transform"],
     version: 1,
@@ -100,7 +108,7 @@ export class Toniecloud implements INodeType {
         name: "resource",
         type: "options",
         noDataExpression: true,
-        default: "household",
+        default: "creativeTonie",
         options: [
           { name: "Chapter", value: "chapter" },
           { name: "Creative Tonie", value: "creativeTonie" },
@@ -143,14 +151,25 @@ export class Toniecloud implements INodeType {
         displayOptions: { show: { resource: ["chapter"] } },
         options: [
           { name: "Delete", value: "delete", action: "Delete a chapter" },
+          { name: "Delete Many", value: "deleteMany", action: "Delete many chapters" },
           { name: "Get", value: "get", action: "Get a chapter" },
           { name: "Get Many", value: "getAll", action: "Get many chapters" },
+          {
+            name: "Replace List",
+            value: "replaceList",
+            action: "Replace the chapter list",
+          },
           { name: "Upload", value: "upload", action: "Upload a chapter" },
         ],
       },
-      locator("Household", "householdId", "searchHouseholds", {
-        resource: ["creativeTonie", "chapter"],
-      }),
+      {
+        ...locator("Household", "householdId", "searchHouseholds", {
+          resource: ["creativeTonie", "chapter"],
+        }),
+        required: false,
+        description:
+          "Leave blank to use the only household. Select a household or enter its ID if you have access to several.",
+      },
       locator(
         "Creative Tonie",
         "tonieId",
@@ -173,12 +192,43 @@ export class Toniecloud implements INodeType {
         ["householdId", "tonieId"],
       ),
       {
+        displayName: "Chapter IDs",
+        name: "chapterIds",
+        type: "json",
+        default: "[]",
+        required: true,
+        description: "Array of chapter IDs to remove from the selected Creative Tonie in one update. This operation runs once for all input items.",
+        displayOptions: { show: { resource: ["chapter"], operation: ["deleteMany"] } },
+      },
+      {
+        displayName: "Chapters",
+        name: "chapters",
+        type: "json",
+        default: "",
+        required: true,
+        description:
+          "Complete ordered array of chapter objects, each with a title and file identifier. Omitted chapters are removed. Use [] to remove all chapters.",
+        displayOptions: {
+          show: { resource: ["chapter"], operation: ["replaceList"] },
+        },
+      },
+      {
         displayName: "Input Binary Field",
         name: "binaryProperty",
         type: "string",
         default: "data",
         required: true,
         description: "Name of the input binary field containing the audio file",
+        displayOptions: {
+          show: { resource: ["chapter"], operation: ["upload"] },
+        },
+      },
+      {
+        displayName: "Add to Creative Tonie",
+        name: "addToTonie",
+        type: "boolean",
+        default: true,
+        description: "Whether to add the uploaded audio as a chapter immediately. Turn off to return the file ID for a later chapter list update.",
         displayOptions: {
           show: { resource: ["chapter"], operation: ["upload"] },
         },
@@ -244,11 +294,25 @@ export class Toniecloud implements INodeType {
         this: ILoadOptionsFunctions,
         filter?: string,
       ): Promise<INodeListSearchResult> {
-        const household = String(
-          this.getNodeParameter("householdId", "", { extractValue: true }),
+        const client = await makeClient(this);
+        const household = await client.resolveHousehold(
+          String(
+            this.getNodeParameter("householdId", "", { extractValue: true }) ??
+              "",
+          ),
         );
+        const tonies = await client.listTonies(household);
+        const nameCounts = new Map<string, number>();
+        for (const { name } of tonies) {
+          if (name) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+        }
+
         return asSearchResult(
-          await (await makeClient(this)).listTonies(household),
+          tonies.map((tonie) =>
+            tonie.name && (nameCounts.get(tonie.name) ?? 0) > 1
+              ? { ...tonie, name: `${tonie.name} (${tonie.id})` }
+              : tonie,
+          ),
           filter,
         );
       },
@@ -256,14 +320,18 @@ export class Toniecloud implements INodeType {
         this: ILoadOptionsFunctions,
         filter?: string,
       ): Promise<INodeListSearchResult> {
-        const household = String(
-          this.getNodeParameter("householdId", "", { extractValue: true }),
+        const client = await makeClient(this);
+        const household = await client.resolveHousehold(
+          String(
+            this.getNodeParameter("householdId", "", { extractValue: true }) ??
+              "",
+          ),
         );
         const tonie = String(
           this.getNodeParameter("tonieId", "", { extractValue: true }),
         );
         return asSearchResult(
-          await (await makeClient(this)).listChapters(household, tonie),
+          await client.listChapters(household, tonie),
           filter,
         );
       },
@@ -280,6 +348,8 @@ export class Toniecloud implements INodeType {
         const records = Array.isArray(result) ? result : [result];
         for (const json of records)
           output.push({ json, pairedItem: { item: index } });
+        if (this.getNodeParameter("resource", index) === "chapter" &&
+            this.getNodeParameter("operation", index) === "deleteMany") break;
       } catch (error) {
         const message =
           error instanceof Error
@@ -316,8 +386,12 @@ async function executeItem(
   const operation = context.getNodeParameter("operation", index);
   if (resource === "household") return client.listHouseholds();
 
-  const household = String(
-    context.getNodeParameter("householdId", index, "", { extractValue: true }),
+  const household = await client.resolveHousehold(
+    String(
+      context.getNodeParameter("householdId", index, "", {
+        extractValue: true,
+      }) ?? "",
+    ),
   );
   if (resource === "creativeTonie" && operation === "getAll")
     return client.listTonies(household);
@@ -327,6 +401,23 @@ async function executeItem(
   );
   if (resource === "creativeTonie") return client.getTonie(household, tonie);
   if (operation === "getAll") return client.listChapters(household, tonie);
+  if (operation === "deleteMany") {
+    const value = context.getNodeParameter("chapterIds", index);
+    const chapterIds = typeof value === "string"
+      ? jsonParse<unknown>(value, { errorMessage: "Enter Chapter IDs as a valid JSON array." })
+      : value;
+    return client.deleteChapters(household, tonie, chapterIds);
+  }
+  if (operation === "replaceList") {
+    const value = context.getNodeParameter("chapters", index);
+    const chapters =
+      typeof value === "string"
+        ? jsonParse<unknown>(value, {
+            errorMessage: "Enter Chapters as a valid JSON array.",
+          })
+        : value;
+    return client.replaceChapters(household, tonie, chapters);
+  }
   if (operation === "upload") {
     const property = String(context.getNodeParameter("binaryProperty", index));
     const title = String(context.getNodeParameter("title", index));
@@ -339,6 +430,7 @@ async function executeItem(
       audio,
       binary.fileName || "audio",
       binary.mimeType,
+      Boolean(context.getNodeParameter("addToTonie", index, true)),
     );
   }
   const chapter = String(

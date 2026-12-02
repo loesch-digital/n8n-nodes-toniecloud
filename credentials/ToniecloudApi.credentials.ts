@@ -4,8 +4,8 @@ import { defaultApiBaseUrl } from "../nodes/Toniecloud/client";
 export class ToniecloudApi implements ICredentialType {
   name = "toniecloudApi";
   icon: Icon = {
-    light: "file:../nodes/Toniecloud/placeholder.svg",
-    dark: "file:../nodes/Toniecloud/placeholder.svg",
+    light: "file:../nodes/Toniecloud/toniecloud.svg",
+    dark: "file:../nodes/Toniecloud/toniecloud.svg",
   };
   displayName = "Toniecloud API";
   documentationUrl = "https://api.prod.tcs.toys/v2/doc/";

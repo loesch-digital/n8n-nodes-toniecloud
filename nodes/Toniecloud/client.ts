@@ -50,6 +50,7 @@ export class ToniecloudClient {
   private baseUrl: string;
   private token?: Token;
   private expiresAt = 0;
+  private automaticHouseholdId?: string;
 
   private credentials: Credentials;
   private request: Request;
@@ -165,6 +166,24 @@ export class ToniecloudClient {
     return this.api("GET", "/households");
   }
 
+  async resolveHousehold(requestedId: string): Promise<string> {
+    if (requestedId) return requestedId;
+    if (this.automaticHouseholdId) return this.automaticHouseholdId;
+
+    const households = await this.listHouseholds();
+    if (!households.length) {
+      throw new Error("No households are available to this Tonies account.");
+    }
+    if (households.length > 1) {
+      throw new Error(
+        "Select a household or enter its ID. This Tonies account has access to multiple households.",
+      );
+    }
+
+    this.automaticHouseholdId = households[0].id;
+    return this.automaticHouseholdId;
+  }
+
   listTonies(household: string): Promise<CreativeTonie[]> {
     return this.api("GET", `/households/${segment(household)}/creativetonies`);
   }
@@ -206,7 +225,8 @@ export class ToniecloudClient {
     audio: Buffer,
     filename: string,
     mimeType: string,
-  ): Promise<CreativeTonie> {
+    addToTonie = true,
+  ): Promise<CreativeTonie | { fileId: string; file: string; title: string; type: string }> {
     const chapterPath = `${this.toniePath(household, tonie)}/chapters`;
     if (!title.trim() || title.length > 128)
       throw new Error("Enter a title between 1 and 128 characters.");
@@ -249,10 +269,51 @@ export class ToniecloudClient {
         "Audio upload failed at the signed upload destination.",
       );
     }
+    if (!addToTonie) return { fileId: slot.fileId, file: slot.fileId, title, type: "file" };
     return this.api("POST", chapterPath, {
       title,
       file: slot.fileId,
       type: "file",
+    });
+  }
+
+  async replaceChapters(
+    household: string,
+    tonie: string,
+    chapters: unknown,
+  ): Promise<CreativeTonie> {
+    if (!Array.isArray(chapters))
+      throw new Error("Chapters must be an array of chapter objects.");
+
+    for (const [index, chapter] of chapters.entries()) {
+      if (
+        !chapter ||
+        typeof chapter !== "object" ||
+        Array.isArray(chapter) ||
+        typeof chapter.title !== "string" ||
+        typeof chapter.file !== "string" ||
+        !chapter.file.trim()
+      )
+        throw new Error(`Chapter ${index + 1} must include a title and file identifier.`);
+    }
+
+    return this.api("PATCH", this.toniePath(household, tonie), { chapters });
+  }
+
+  async deleteChapters(
+    household: string,
+    tonie: string,
+    chapterIds: unknown,
+  ): Promise<CreativeTonie> {
+    if (!Array.isArray(chapterIds) || chapterIds.length === 0 ||
+        chapterIds.some((id) => typeof id !== "string" || !id.trim()))
+      throw new Error("Enter a non-empty array of chapter IDs.");
+    const chapters = await this.listChapters(household, tonie);
+    const ids = new Set<string>(chapterIds);
+    if ([...ids].some((id) => !chapters.some((chapter) => chapter.id === id)))
+      throw new Error("One or more selected chapters were not found on this Creative Tonie.");
+    return this.api("PATCH", this.toniePath(household, tonie), {
+      chapters: chapters.filter((chapter) => !ids.has(String(chapter.id))),
     });
   }
 
